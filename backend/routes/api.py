@@ -11,12 +11,24 @@ from starlette.routing import Route
 from auth import audit_actor, require_write
 from services.defect_triage import confirm_defect, grade_defect, list_defects
 from services.detention_box import list_vault_items, place_in_vault, release_vault_item
-from services.dock_intake import advance_application, create_application, list_applications
+from services.dock_intake import (
+    advance_application,
+    create_application,
+    list_applications,
+    list_contention_records,
+)
 from services.exit_survey import complete_survey, create_survey, list_surveys
 from services.hull_thickness import list_readings, record_reading, thickness_alert_board
-from services.repair_ticket import close_work_order, list_work_orders, open_work_order
+from services.repair_ticket import berth_gate_for_ship, close_work_order, list_work_orders, open_work_order
 from services.seaworth_cert import create_draft, issue_formal_from_draft, list_certificates
-from services.ship_registry import create_ship, get_ship, list_ships, ship_summary, update_ship_status
+from services.ship_registry import (
+    berth_gate_board,
+    create_ship,
+    get_ship,
+    list_ships,
+    ship_summary,
+    update_ship_status,
+)
 
 
 async def _parse_json(request: Request) -> dict[str, Any]:
@@ -89,8 +101,23 @@ async def dock_advance(request: Request) -> JSONResponse:
         return denied
     app_id = int(request.path_params["app_id"])
     payload = await _parse_json(request)
-    row = advance_application(app_id, payload.get("status", ""), audit_actor(request))
+    try:
+        row = advance_application(app_id, payload.get("status", ""), audit_actor(request))
+    except ValueError as exc:
+        # drydock-08：同坞位互斥占坑闸拦截，中文占坑败绩回给进坞回执。
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=409)
     return JSONResponse({"ok": True, "item": row})
+
+
+async def berth_gate(request: Request) -> JSONResponse:
+    """坞位灯总览：正式单占与争坞旁路指纹分轨呈现。"""
+    return JSONResponse({"items": berth_gate_board()})
+
+
+async def berth_contention(request: Request) -> JSONResponse:
+    """争坞旁路账册：占坑败绩中文留痕只读视图。"""
+    berth = request.query_params.get("berth")
+    return JSONResponse({"items": list_contention_records(berth)})
 
 
 async def thickness_list(request: Request) -> JSONResponse:
@@ -157,6 +184,12 @@ async def workorders_close(request: Request) -> JSONResponse:
     wo_id = int(request.path_params["wo_id"])
     row = close_work_order(wo_id, audit_actor(request))
     return JSONResponse({"ok": True, "item": row})
+
+
+async def workorders_berth_gate(request: Request) -> JSONResponse:
+    """工单侧坞位闸读：按船返回正式占用/争坞影，两席各看各的。"""
+    ship_id = int(request.query_params["ship_id"])
+    return JSONResponse(berth_gate_for_ship(ship_id))
 
 
 async def certs_list(request: Request) -> JSONResponse:
@@ -256,6 +289,8 @@ api_routes = [
     Route("/api/dock-applications", dock_list, methods=["GET"]),
     Route("/api/dock-applications", dock_create, methods=["POST"]),
     Route("/api/dock-applications/{app_id:int}/advance", dock_advance, methods=["POST"]),
+    Route("/api/berth-gate", berth_gate, methods=["GET"]),
+    Route("/api/berth-contention", berth_contention, methods=["GET"]),
     Route("/api/thickness", thickness_list, methods=["GET"]),
     Route("/api/thickness", thickness_create, methods=["POST"]),
     Route("/api/defects", defects_list, methods=["GET"]),
@@ -263,6 +298,7 @@ api_routes = [
     Route("/api/defects/{defect_id:int}/confirm", defects_confirm, methods=["POST"]),
     Route("/api/work-orders", workorders_list, methods=["GET"]),
     Route("/api/work-orders", workorders_create, methods=["POST"]),
+    Route("/api/work-orders/berth-gate", workorders_berth_gate, methods=["GET"]),
     Route("/api/work-orders/{wo_id:int}/close", workorders_close, methods=["POST"]),
     Route("/api/certificates", certs_list, methods=["GET"]),
     Route("/api/certificates/draft", certs_draft, methods=["POST"]),

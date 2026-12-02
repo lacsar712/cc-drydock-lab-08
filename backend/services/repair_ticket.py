@@ -75,3 +75,62 @@ def close_work_order(wo_id: int, actor: str) -> dict[str, Any] | None:
 def pending_defects_for_wo() -> list[dict[str, Any]]:
     confirmed = [d for d in list_defects() if d.get("status") == "已确认"]
     return confirmed
+
+
+def berth_gate_for_ship(ship_id: int) -> dict[str, Any]:
+    """工单侧坞位闸读（drydock-08）：按船读正式占用与争坞旁影，两轨分开。
+
+    进坞回执与坞位灯各看各的：本函数只回答「该船在其申请坞位上是
+    正式占坑者还是争坞败席」，争坞影不会被读成正式占用假绿。
+    """
+    with connect() as conn:
+        app = fetch_one(
+            conn,
+            """
+            SELECT * FROM dock_applications
+            WHERE ship_id = ? ORDER BY id DESC LIMIT 1
+            """,
+            (ship_id,),
+        )
+        if not app:
+            return {
+                "ship_id": ship_id,
+                "berth_code": None,
+                "is_formal_occupant": False,
+                "has_contention": False,
+                "lamp": "无申请白灯",
+            }
+        berth_code = app["planned_berth"]
+        formal = fetch_one(
+            conn,
+            """
+            SELECT * FROM berth_occupations
+            WHERE berth_code = ? AND released_at IS NULL
+            """,
+            (berth_code,),
+        )
+        shadow = fetch_one(
+            conn,
+            """
+            SELECT COUNT(*) AS n FROM berth_contention_ledger
+            WHERE berth_code = ? AND ship_id = ?
+            """,
+            (berth_code, ship_id),
+        )
+        is_formal = bool(formal and int(formal["ship_id"]) == int(ship_id))
+        has_contention = bool(shadow and int(shadow["n"]) > 0)
+        if is_formal and has_contention:
+            lamp = "争坞黄灯"
+        elif is_formal:
+            lamp = "单占绿灯"
+        elif has_contention:
+            lamp = "争坞红灯"
+        else:
+            lamp = "待占白灯"
+        return {
+            "ship_id": ship_id,
+            "berth_code": berth_code,
+            "is_formal_occupant": is_formal,
+            "has_contention": has_contention,
+            "lamp": lamp,
+        }

@@ -119,6 +119,36 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail TEXT,
     created_at TEXT NOT NULL
 );
+
+-- drydock-08 同坞位互斥占坑闸：正式单占集合（锁键冻结，拒回刷）。
+-- 活动锁键 active_key 部分唯一索引即互斥锁：同坞位同刻只准一席正式进坞；
+-- 出坞释放后 active_key 置 NULL，历史占用行保留但不再参与互斥，坞位可再占。
+CREATE TABLE IF NOT EXISTS berth_occupations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    berth_code TEXT NOT NULL,
+    active_key TEXT,
+    application_id INTEGER NOT NULL REFERENCES dock_applications(id),
+    ship_id INTEGER NOT NULL REFERENCES ships(id),
+    occupied_by TEXT NOT NULL,
+    occupied_at TEXT NOT NULL,
+    released_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_berth_occupations_active
+    ON berth_occupations(active_key) WHERE active_key IS NOT NULL;
+
+-- drydock-08 争坞旁影：坞旁旁路账册，只追加不回刷。
+-- 占坑败绩中文留痕，双绿影沉此账，绝不并入正式单占集合。
+CREATE TABLE IF NOT EXISTS berth_contention_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    berth_code TEXT NOT NULL,
+    application_id INTEGER NOT NULL,
+    ship_id INTEGER NOT NULL,
+    contender TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_contention_berth
+    ON berth_contention_ledger(berth_code);
 """
 
 
@@ -131,14 +161,17 @@ def row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
 
 
 @contextmanager
-def connect() -> Iterator[sqlite3.Connection]:
+def connect(commit_on_exit: bool = True) -> Iterator[sqlite3.Connection]:
     ensure_data_dir()
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = sqlite3.connect(str(DB_PATH), timeout=5.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    # drydock-08：并发争坞写冲突时等待而非立刻 OperationalError，由唯一锁键裁决胜负。
+    conn.execute("PRAGMA busy_timeout = 5000")
     try:
         yield conn
-        conn.commit()
+        if commit_on_exit:
+            conn.commit()
     except Exception:
         conn.rollback()
         raise

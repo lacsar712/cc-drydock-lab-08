@@ -24,6 +24,25 @@
       UI.flash(err.message || "加载失败", true);
     });
   }
+  function queryBerthGate() {
+    var input = document.getElementById("gate-ship-id");
+    var shipId = input ? Number(input.value) : 0;
+    if (!shipId) {
+      UI.flash("请先输入船ID", true);
+      return;
+    }
+    UI.apiGet("/api/work-orders/berth-gate?ship_id=" + shipId).then(function (gate) {
+      UI.renderTable("berth-gate-table", [
+        { key: "ship_id", label: "船ID" },
+        { key: "berth_code", label: "坞位" },
+        { key: "is_formal_occupant", label: "正式占坑" },
+        { key: "has_contention", label: "争坞影" },
+        { key: "lamp", label: "坞位灯" },
+      ], [gate]);
+    }).catch(function (err) {
+      UI.flash(err.message || "坞位闸查询失败", true);
+    });
+  }
   function buildForm() {
     var host = document.getElementById("form-fields");
     if (!host) { return; }
@@ -104,5 +123,9 @@
   document.addEventListener('DOMContentLoaded', function () {
     buildForm();
     render();
+    var btn = document.getElementById("gate-query-btn");
+    if (btn) {
+      btn.addEventListener("click", queryBerthGate);
+    }
   });
 })();

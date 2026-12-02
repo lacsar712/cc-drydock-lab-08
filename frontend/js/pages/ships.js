@@ -11,6 +11,37 @@
       return items;
     });
   }
+  function loadBerthGate() {
+    return UI.apiGet("/api/berth-gate").then(function (payload) {
+      return payload.items || [];
+    });
+  }
+  function lampPill(lamp) {
+    var span = document.createElement("span");
+    span.className = "pill";
+    if (lamp === "单占绿灯") {
+      span.style.background = "#d8f0dd";
+      span.style.color = "#1d6f37";
+    } else if (lamp === "争坞黄灯" || lamp === "争坞红灯") {
+      span.style.background = "#fbe7c6";
+      span.style.color = "#9a6200";
+    } else {
+      span.style.background = "#eceff3";
+      span.style.color = "#5a6675";
+    }
+    span.textContent = lamp || "";
+    return span;
+  }
+  function renderBerthGate(items) {
+    UI.renderTable("berth-gate-table", [
+      { key: "berth_code", label: "坞位" },
+      { key: "formal_ship_id", label: "正式占坑船ID" },
+      { key: "formal_count", label: "正式席数" },
+      { key: "contention_count", label: "争坞影数" },
+      { key: "has_contention", label: "有争坞" },
+      { key: "lamp", label: "坞位灯", render: function (val) { return lampPill(val); } },
+    ], items);
+  }
   function render() {
     loadRows().then(function (items) {
       UI.renderTable("data-table", [
@@ -22,6 +53,9 @@
       ], items);
     }).catch(function (err) {
       UI.flash(err.message || "加载失败", true);
+    });
+    loadBerthGate().then(renderBerthGate).catch(function (err) {
+      UI.flash(err.message || "坞位灯加载失败", true);
     });
   }
   function buildForm() {

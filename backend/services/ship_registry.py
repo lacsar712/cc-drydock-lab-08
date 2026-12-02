@@ -79,3 +79,61 @@ def ship_summary() -> list[dict[str, Any]]:
             FROM ships GROUP BY dock_status ORDER BY cnt DESC
             """,
         )
+
+
+def berth_gate_board() -> list[dict[str, Any]]:
+    """坞位灯总览（drydock-08）。
+
+    正式轨读 berth_occupations 单占集合；争坞轨读旁路账册指纹集。
+    两套数分轨呈现：争坞影绝不被标成「单占绿灯」假绿。
+    """
+    with connect() as conn:
+        formal_rows = fetch_all(
+            conn,
+            """
+            SELECT berth_code, ship_id AS formal_ship_id, application_id,
+                   occupied_by, occupied_at
+            FROM berth_occupations
+            WHERE released_at IS NULL
+            ORDER BY berth_code
+            """,
+        )
+        contention_rows = fetch_all(
+            conn,
+            """
+            SELECT berth_code, COUNT(*) AS cnt
+            FROM berth_contention_ledger
+            GROUP BY berth_code
+            """,
+        )
+        # 全部出现过的坞位（正式 + 旁路）并集，保证争坞影坞位也上灯。
+        berth_codes = {r["berth_code"] for r in formal_rows}
+        berth_codes.update(r["berth_code"] for r in contention_rows)
+        contention_map = {r["berth_code"]: int(r["cnt"]) for r in contention_rows}
+        formal_map = {r["berth_code"]: r for r in formal_rows}
+
+        board: list[dict[str, Any]] = []
+        for berth_code in sorted(berth_codes):
+            formal = formal_map.get(berth_code)
+            contention_count = contention_map.get(berth_code, 0)
+            has_contention = contention_count > 0
+            if formal and has_contention:
+                lamp = "争坞黄灯"
+            elif formal:
+                lamp = "单占绿灯"
+            elif has_contention:
+                lamp = "争坞红灯"
+            else:
+                lamp = "空闲白灯"
+            board.append(
+                {
+                    "berth_code": berth_code,
+                    "formal_ship_id": formal["formal_ship_id"] if formal else None,
+                    "formal_count": 1 if formal else 0,
+                    "contention_count": contention_count,
+                    "has_contention": has_contention,
+                    "occupied_by": formal["occupied_by"] if formal else None,
+                    "lamp": lamp,
+                }
+            )
+        return board
